@@ -565,6 +565,7 @@ QVariantMap JellyfinBackend::formatItem(const QJsonObject &item) const {
     map["duration"]        = item["RunTimeTicks"].toDouble() / 10000.0;
     map["viewOffset"]      = userData["PlaybackPositionTicks"].toDouble() / 10000.0;
     map["played"]          = userData["Played"].toBool();
+    map["unplayedItemCount"] = userData["UnplayedItemCount"].toInt();
     map["isFolder"]        = item["IsFolder"].toBool();
     map["leafCount"]       = item["ChildCount"].toInt();
     map["index"]           = item["IndexNumber"].toInt();
