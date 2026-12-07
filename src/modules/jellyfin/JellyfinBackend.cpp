@@ -565,6 +565,7 @@ QVariantMap JellyfinBackend::formatItem(const QJsonObject &item) const {
     map["duration"]        = item["RunTimeTicks"].toDouble() / 10000.0;
     map["viewOffset"]      = userData["PlaybackPositionTicks"].toDouble() / 10000.0;
     map["played"]          = userData["Played"].toBool();
+    map["unplayedItemCount"] = userData["UnplayedItemCount"].toInt();
     map["isFolder"]        = item["IsFolder"].toBool();
     map["leafCount"]       = item["ChildCount"].toInt();
     map["index"]           = item["IndexNumber"].toInt();
@@ -838,7 +839,10 @@ void JellyfinBackend::load_seasons(const QString &seriesId) {
     QUrl url(m_serverUrl + "/Shows/" + seriesId + "/Seasons");
     QUrlQuery q;
     q.addQueryItem("userId", m_userId);
-    q.addQueryItem("fields", "Overview,MediaSources,MediaStreams,UserData");
+    // ChildCount feeds the season row's "(N EPISODES)" label (formatItem →
+    // leafCount). Seasons carry no media of their own, so MediaSources/
+    // MediaStreams aren't requested here.
+    q.addQueryItem("fields", "Overview,UserData,ChildCount");
     q.addQueryItem("enableUserData", "true");
     url.setQuery(q);
     // [dev] qDebug("[JellyfinBackend] load_seasons series=%s", qPrintable(seriesId));
