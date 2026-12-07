@@ -824,8 +824,6 @@ void PlexBackend::fetchPlexPass() {
         bool changed = !a.contains("account_plex_pass")
                     || a["account_plex_pass"].toBool() != pass;
         a["account_plex_pass"] = pass;
-        // Left by an earlier build that gated on per-user entitlements.
-        a.remove("user_entitlements");
         saveAuth(a);
 
         // Only re-emit on a change: getUsers already reported the cached value,
@@ -1998,8 +1996,7 @@ QVariantMap PlexBackend::buildItemDetail(const QJsonObject &meta) const {
     // Intro/credits markers for the Player's skip support (present only when the
     // fetch asked for includeMarkers). Offsets are in file time, which matches
     // mpv's position on both paths because a transcode is always requested from
-    // offset 0. "final" flags the credits marker that runs to the end of the
-    // episode. Other marker types (commercial) are not skippable here.
+    // offset 0. Other marker types (commercial) are not skippable here.
     QVariantList markers;
     for (const auto &mv : meta["Marker"].toArray()) {
         QJsonObject mk = mv.toObject();
@@ -2009,7 +2006,6 @@ QVariantMap PlexBackend::buildItemDetail(const QJsonObject &meta) const {
             {"type",    mtype},
             {"startMs", mk["startTimeOffset"].toInt()},
             {"endMs",   mk["endTimeOffset"].toInt()},
-            {"final",   mk["final"].toBool()},
         });
     }
 
@@ -3024,16 +3020,12 @@ void PlexBackend::get_resume_playback_options() {
 
 // Skip modes for the skip_credits setting: "off", "auto" (seek past the marker
 // silently) or "button" (open the OSD with SKIP focused).
-QVariantList PlexBackend::skipModeOptions() {
-    return QVariantList{
+void PlexBackend::get_skip_credits_options() {
+    emit dynamicOptionsReady("skip_credits", QVariantList{
         QVariantMap{{"id","off"},    {"label","Off"}},
         QVariantMap{{"id","auto"},   {"label","Auto"}},
         QVariantMap{{"id","button"}, {"label","Button"}},
-    };
-}
-
-void PlexBackend::get_skip_credits_options() {
-    emit dynamicOptionsReady("skip_credits", skipModeOptions());
+    });
 }
 
 void PlexBackend::getLibraries() {

@@ -281,8 +281,6 @@ private:
     // dynamicOptionsReady("_capabilities", ["plexpass"] or []).
     void fetchPlexPass();
     void emitCapabilities();
-    // Shared option list for the three skip settings (ids off / auto / button).
-    static QVariantList skipModeOptions();
     // One background refresh per session, so a new or lapsed Pass is picked up
     // without a restart while Settings still opens instantly from the cache.
     bool m_plexPassFetchInFlight = false;

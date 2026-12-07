@@ -67,7 +67,7 @@ FocusScope {
     property int lastKnownDurationMs: 0
 
     // Intro/credits skip. markers come from buildItemDetail ({type, startMs,
-    // endMs, final}); skipMode is "off", "auto" or "button", resolved once by
+    // endMs}); skipMode is "off", "auto" or "button", resolved once by
     // resolveSkipMode. activeMarkerIdx is the marker the playhead is inside (-1
     // for none). skippedMarkers records markers already auto-skipped by index, so
     // rewinding into one plays it instead of skipping again — per marker rather
