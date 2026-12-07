@@ -44,6 +44,13 @@
       "requires_auth": true
     },
     {
+      "key": "watched_indicators",
+      "label": "Watched Indicators",
+      "type": "toggle",
+      "default": "OFF",
+      "requires_auth": true
+    },
+    {
       "key": "intro_skip",
       "label": "Intro Skip",
       "type": "list_single",
