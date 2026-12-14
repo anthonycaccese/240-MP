@@ -301,10 +301,15 @@ FocusScope {
                             var label = modelData.title || ("Season " + modelData.index)
                             var count = modelData.leafCount || 0
                             if (count > 0) label += " (" + count + " episodes)"
+                            var remaining = modelData.unplayedItemCount || 0
+                            if (moduleRoot.showWatchedIndicators && remaining > 0) label += " [" + remaining + "]"
                             return label
                         }
                         color: (seasonList.currentIndex === index && focusRow === 1)
                                ? root.surfaceColor : root.primaryColor
+                        // Watched rows fade toward the background; the focused row stays solid.
+                        opacity: (!(seasonList.currentIndex === index && focusRow === 1) && moduleRoot.isWatched(modelData))
+                                 ? moduleRoot.watchedOpacity : 1.0
                         font.family: root.globalFont
                         font.capitalization: Font.AllUppercase
                         anchors.verticalCenter: parent.verticalCenter
