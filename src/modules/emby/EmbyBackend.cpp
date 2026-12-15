@@ -991,7 +991,10 @@ void EmbyBackend::load_seasons(const QString &seriesId) {
     QUrl url(m_serverUrl + "/Shows/" + seriesId + "/Seasons");
     QUrlQuery q;
     q.addQueryItem("userId", m_userId);
-    q.addQueryItem("fields", "Overview,MediaSources,MediaStreams,UserData");
+    // ChildCount feeds the season row's "(N EPISODES)" label (formatItem →
+    // leafCount). Seasons carry no media of their own, so MediaSources/
+    // MediaStreams aren't requested here.
+    q.addQueryItem("fields", "Overview,UserData,ChildCount");
     q.addQueryItem("enableUserData", "true");
     url.setQuery(q);
     // [dev] qDebug("[EmbyBackend] load_seasons series=%s", qPrintable(seriesId));
