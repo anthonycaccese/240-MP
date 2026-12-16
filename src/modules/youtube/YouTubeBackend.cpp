@@ -297,18 +297,18 @@ QVariantList YouTubeBackend::buildChannelList() const {
 
 // "list=" query param when present, bare token otherwise. A URL without a
 // list= param isn't a playlist link — rejected so it can't be fed to yt-dlp
-// as something else entirely.
+// as something else entirely. Either way the ID stops at the first &#?/, so a
+// bare ID pasted with a tracking suffix ("PLxxxx&si=…") is the clean ID — the
+// one yt-dlp reports back as playlist_id, which the combined fetch routes by.
 static QString playlistIdFromToken(QString token) {
     const int listPos = token.indexOf(QLatin1String("list="));
-    if (listPos >= 0) {
+    if (listPos >= 0)
         token = token.mid(listPos + 5);
-        const int end = token.indexOf(QRegularExpression(QStringLiteral("[&#?/]")));
-        if (end >= 0)
-            token = token.left(end);
-        return token;
-    }
-    if (token.contains(QLatin1String("://")))
+    else if (token.contains(QLatin1String("://")))
         return {};
+    const int end = token.indexOf(QRegularExpression(QStringLiteral("[&#?/]")));
+    if (end >= 0)
+        token = token.left(end);
     return token;
 }
 
@@ -380,7 +380,7 @@ void YouTubeBackend::load_playlist_videos(const QString &playlistId, bool forceR
 }
 
 void YouTubeBackend::ensurePlaylistsFresh(bool forceRefresh) {
-    if (m_pendingPlaylists > 0)
+    if (m_playlistFetchesRunning > 0)
         return; // refresh already in flight — the emit flags queue on it
 
     QString error;
@@ -418,97 +418,130 @@ void YouTubeBackend::ensurePlaylistsFresh(bool forceRefresh) {
         finishPlaylistAggregate();
         return;
     }
-    m_pendingPlaylists   = stale.size();
-    m_playlistFetchQueue = stale;
-    spawnNextPlaylistFetch();
+    fetchPlaylists(stale);
 }
 
-void YouTubeBackend::spawnNextPlaylistFetch() {
+// Stale playlists are dealt round-robin into at most kPlaylistFetchProcesses
+// yt-dlp runs that go side by side, each fetching its share of URLs in order.
+// A flat fetch costs a fixed interpreter startup per run (1.6s on a Pi 4, ~6s
+// for a one-file standalone build) plus ~1.2s of per-playlist work on the Pi.
+// One process per playlist pays the startup every time; one process for all
+// of them serialises the per-playlist work. A couple of batches pays startup
+// twice and splits the work across cores (Pi, 4 playlists: ~7s → ~4s), while
+// leaving CPU for the UI. The list is emitted once every batch has finished.
+void YouTubeBackend::fetchPlaylists(const QStringList &ids) {
+    const int batches = qMin(int(kPlaylistFetchProcesses), int(ids.size()));
+    QList<QStringList> split(batches);
+    for (int i = 0; i < ids.size(); ++i)
+        split[i % batches] << ids.at(i);
+    m_playlistFetchesRunning = batches;
+    for (const QStringList &batch : split)
+        fetchPlaylistBatch(batch);
+}
+
+// One yt-dlp run over several playlists. Entries carry playlist_id, which
+// routes them back to their playlist.
+//
+// A playlist that errors (private, deleted, bad ID) doesn't stop the run:
+// yt-dlp logs it, moves on, and exits non-zero at the end. So success is
+// judged per playlist: any parsed entries count (partial page failures on huge
+// lists, same "partial parses kept" stance as RSS); none count only on a clean
+// exit (a genuinely empty playlist). A stalled fetch holds up the rest of its
+// batch, hence a timeout scaled by the batch's playlist count.
+void YouTubeBackend::fetchPlaylistBatch(const QStringList &ids) {
     const QString bin = ytdlp::locate(m_dataRoot);
-    while (m_activePlaylistFetches < kMaxConcurrentPlaylistFetches
-           && !m_playlistFetchQueue.isEmpty()) {
-        const QString playlistId = m_playlistFetchQueue.takeFirst();
-        ++m_activePlaylistFetches;
 
-        auto *proc = new QProcess(this);
-        const QStringList args{
-            QStringLiteral("--flat-playlist"),
-            QStringLiteral("-I"), QStringLiteral("1:%1").arg(kMaxPlaylistItems),
-            QStringLiteral("--no-warnings"),
-            // One JSON object per entry — robust against '|' etc. in titles
-            QStringLiteral("--print"),
-            QStringLiteral("%(.{id,title,channel,uploader,playlist_title})j"),
-            QStringLiteral("--"),
-            QStringLiteral("https://www.youtube.com/playlist?list=") + playlistId,
-        };
+    QStringList args{
+        QStringLiteral("--flat-playlist"),
+        QStringLiteral("-I"), QStringLiteral("1:%1").arg(kMaxPlaylistItems), // per playlist
+        QStringLiteral("--no-warnings"),
+        // One JSON object per entry — robust against '|' etc. in titles
+        QStringLiteral("--print"),
+        QStringLiteral("%(.{id,title,channel,uploader,playlist_id,playlist_title})j"),
+        QStringLiteral("--"),
+    };
+    for (const QString &id : ids)
+        args << QStringLiteral("https://www.youtube.com/playlist?list=") + id;
 
-        auto finish = [this, proc, playlistId]() {
-            proc->deleteLater();
-            QString      title;
-            QVariantList videos;
-            const QList<QByteArray> lines = proc->readAllStandardOutput().split('\n');
-            for (const QByteArray &line : lines) {
-                const QJsonObject obj = QJsonDocument::fromJson(line.trimmed()).object();
-                if (obj.isEmpty())
-                    continue;
-                if (title.isEmpty())
-                    title = obj.value(QLatin1String("playlist_title")).toString();
-                const QString videoId    = obj.value(QLatin1String("id")).toString();
-                const QString videoTitle = obj.value(QLatin1String("title")).toString();
-                if (videoId.isEmpty())
-                    continue;
-                // Tombstones YouTube leaves in place of removed entries
-                if (videoTitle == QLatin1String("[Private video]")
-                    || videoTitle == QLatin1String("[Deleted video]"))
-                    continue;
-                QString channel = obj.value(QLatin1String("channel")).toString();
-                if (channel.isEmpty())
-                    channel = obj.value(QLatin1String("uploader")).toString();
-                QVariantMap v;
-                v["videoId"]     = videoId;
-                v["title"]       = videoTitle;
-                v["channelId"]   = QString();
-                v["channelName"] = channel;
-                // Flat entries carry no publish date; playlist order stands in
-                v["publishedAt"] = QString();
-                v["publishedMs"] = qint64(0);
-                v["url"]         = watchUrlFor(videoId);
-                v["isShort"]     = false; // not detectable from flat entries
-                videos.append(v);
-            }
-            // Non-zero exit with parsed entries still counts (partial page
-            // failures on huge lists) — same "partial parses kept" stance as RSS.
-            const bool ok = proc->exitStatus() == QProcess::NormalExit
-                            && (proc->exitCode() == 0 || !videos.isEmpty());
-            if (ok) {
-                PlaylistEntry &entry = m_playlists[playlistId];
-                entry.fetchedTitle = title;
-                entry.videos       = videos;
-                entry.fetchOk      = true;
-                entry.fetchedMs    = QDateTime::currentMSecsSinceEpoch();
-            }
-            // On failure: keep any previously cached videos (stale beats empty)
+    auto *proc = new QProcess(this);
 
-            --m_activePlaylistFetches;
-            if (--m_pendingPlaylists <= 0) {
-                m_pendingPlaylists      = 0;
-                m_activePlaylistFetches = 0;
-                m_playlistFetchQueue.clear();
-                finishPlaylistAggregate();
-            } else {
-                spawnNextPlaylistFetch();
-            }
-        };
-        connect(proc, &QProcess::finished, this, finish);
-        // finished() is never emitted when the binary fails to launch
-        connect(proc, &QProcess::errorOccurred, this,
-                [finish](QProcess::ProcessError processError) {
-                    if (processError == QProcess::FailedToStart)
-                        finish();
-                });
-        QTimer::singleShot(kPlaylistFetchTimeoutMs, proc, [proc]() { proc->kill(); });
-        proc->start(bin, args);
-    }
+    auto finish = [this, proc, ids]() {
+        // errorOccurred(FailedToStart) and finished() are exclusive in practice,
+        // but a batch must only ever be counted down once
+        if (proc->property("batchDone").toBool())
+            return;
+        proc->setProperty("batchDone", true);
+        proc->deleteLater();
+
+        QHash<QString, QString>      titles;
+        QHash<QString, QVariantList> videosById;
+        const QList<QByteArray> lines = proc->readAllStandardOutput().split('\n');
+        for (const QByteArray &line : lines) {
+            const QJsonObject obj = QJsonDocument::fromJson(line.trimmed()).object();
+            if (obj.isEmpty())
+                continue;
+            const QString playlistId = obj.value(QLatin1String("playlist_id")).toString();
+            if (!ids.contains(playlistId))
+                continue; // not one we asked for — nowhere to file it
+            if (!titles.contains(playlistId))
+                titles.insert(playlistId, obj.value(QLatin1String("playlist_title")).toString());
+            const QString videoId    = obj.value(QLatin1String("id")).toString();
+            const QString videoTitle = obj.value(QLatin1String("title")).toString();
+            if (videoId.isEmpty())
+                continue;
+            // Tombstones YouTube leaves in place of removed entries
+            if (videoTitle == QLatin1String("[Private video]")
+                || videoTitle == QLatin1String("[Deleted video]"))
+                continue;
+            QString channel = obj.value(QLatin1String("channel")).toString();
+            if (channel.isEmpty())
+                channel = obj.value(QLatin1String("uploader")).toString();
+            QVariantMap v;
+            v["videoId"]     = videoId;
+            v["title"]       = videoTitle;
+            v["channelId"]   = QString();
+            v["channelName"] = channel;
+            // Flat entries carry no publish date; playlist order stands in
+            v["publishedAt"] = QString();
+            v["publishedMs"] = qint64(0);
+            v["url"]         = watchUrlFor(videoId);
+            v["isShort"]     = false; // not detectable from flat entries
+            videosById[playlistId].append(v);
+        }
+
+        // yt-dlp names each failed playlist on stderr; surface those in the log
+        for (const QByteArray &line : proc->readAllStandardError().split('\n'))
+            if (line.startsWith("ERROR"))
+                qWarning("[YouTubeBackend] %s", line.trimmed().constData());
+
+        const bool cleanExit = proc->exitStatus() == QProcess::NormalExit
+                               && proc->exitCode() == 0;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (const QString &id : ids) {
+            // titles has an entry for every playlist that printed anything,
+            // tombstone-only playlists included
+            if (!titles.contains(id) && !cleanExit)
+                continue; // failed — keep any previously cached videos (stale beats empty)
+            PlaylistEntry &entry = m_playlists[id];
+            entry.fetchedTitle = titles.value(id);
+            entry.videos       = videosById.value(id);
+            entry.fetchOk      = true;
+            entry.fetchedMs    = now;
+        }
+        if (--m_playlistFetchesRunning <= 0) {
+            m_playlistFetchesRunning = 0;
+            finishPlaylistAggregate();
+        }
+    };
+    connect(proc, &QProcess::finished, this, finish);
+    // finished() is never emitted when the binary fails to launch
+    connect(proc, &QProcess::errorOccurred, this,
+            [finish](QProcess::ProcessError processError) {
+                if (processError == QProcess::FailedToStart)
+                    finish();
+            });
+    QTimer::singleShot(kPlaylistFetchTimeoutMs * ids.size(), proc, [proc]() { proc->kill(); });
+    proc->start(bin, args);
 }
 
 void YouTubeBackend::finishPlaylistAggregate() {
