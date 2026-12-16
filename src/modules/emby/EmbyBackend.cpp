@@ -587,6 +587,12 @@ void EmbyBackend::connect_select_server(const QString &serverUrl, const QString 
 // The user confirms the PIN at emby.media/pin. Bodies are form-encoded, as in
 // Emby's own apiclient. The PIN is bound to the device id, so all three calls
 // must carry the same one.
+//
+// m_connectPinGen numbers each attempt: create and cancel bump it, and the
+// create/exchange replies drop themselves if it moved on while they were in
+// flight. Without it, BACK only stopped the polling — a late create reply
+// could put its error on the Auth screen, and a PIN confirmed just before
+// BACK still went on to sign in (or open the server picker).
 // ---------------------------------------------------------------------------
 
 QNetworkRequest EmbyBackend::connectPinRequest(const QUrl &url) const {
@@ -600,14 +606,17 @@ QNetworkRequest EmbyBackend::connectPinRequest(const QUrl &url) const {
 void EmbyBackend::connect_pin_create() {
     m_connectPin.clear();
     m_connectPinPollInFlight = false;
+    const quint64 gen = ++m_connectPinGen;
 
     QUrlQuery form;
     form.addQueryItem("deviceId", m_deviceId);
 
     auto *reply = m_nam->post(connectPinRequest(QUrl(kConnectBaseUrl + "/pin")),
                               form.toString(QUrl::FullyEncoded).toUtf8());
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen]() {
         reply->deleteLater();
+        if (gen != m_connectPinGen)
+            return; // cancelled or superseded while in flight
         int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (reply->error() != QNetworkReply::NoError) {
             if (status > 0)
@@ -672,17 +681,21 @@ void EmbyBackend::connect_pin_poll() {
 
 void EmbyBackend::connect_pin_cancel() {
     m_connectPin.clear();
+    ++m_connectPinGen;
 }
 
 void EmbyBackend::exchangeConnectPin(const QString &pin) {
     QUrlQuery form;
     form.addQueryItem("deviceId", m_deviceId);
     form.addQueryItem("pin", pin);
+    const quint64 gen = m_connectPinGen;
 
     auto *reply = m_nam->post(connectPinRequest(QUrl(kConnectBaseUrl + "/pin/authenticate")),
                               form.toString(QUrl::FullyEncoded).toUtf8());
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gen]() {
         reply->deleteLater();
+        if (gen != m_connectPinGen)
+            return; // BACK pressed after confirmation — don't sign in behind the user
         int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (reply->error() != QNetworkReply::NoError) {
             if (status > 0)

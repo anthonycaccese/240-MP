@@ -140,6 +140,7 @@ private:
     QString m_connectAccessToken; // Emby Connect account token (cloud)
     QString m_connectPin;         // PIN awaiting confirmation (empty when none)
     bool m_connectPinPollInFlight = false;
+    quint64 m_connectPinGen = 0;  // bumped by create/cancel; stale replies drop themselves
     QString m_currentPlaySessionId;
     QString m_currentPlayMethod; // "DirectPlay" or "Transcode" — for /Sessions reporting
     // One-shot: set when re-requesting a Dolby Vision source as an SDR transcode

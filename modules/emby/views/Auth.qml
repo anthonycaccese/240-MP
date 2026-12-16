@@ -70,7 +70,7 @@ FocusScope {
         // Emby Connect: more than one server on the account — let the user pick.
         function onConnectServersReady(servers) {
             authRoot.waiting = false
-            authRoot.navigateTo("ConnectServers.qml", { servers: servers }, {})
+            authRoot.navigateTo("ConnectServers.qml", { servers: servers }, authRoot.backState())
         }
 
         function onConnectFailed(msg) {
@@ -79,8 +79,25 @@ FocusScope {
         }
     }
 
+    // What to hand back when BACK returns here from the PIN screen or the
+    // Connect server picker, so the user lands on the method they chose rather
+    // than on Local Server. The email is restored for Connect; the password
+    // deliberately is not (navListState lives in the nav stack).
+    function backState() {
+        return { method: method, username: method === 1 ? username : "" }
+    }
+
     Component.onCompleted: {
-        focusIndex = 0
+        var ls = navParams.navListState || {}
+        if (ls.method === 1 || ls.method === 2) {
+            method = ls.method
+            if (method === 1) username = ls.username || ""
+            // PIN: straight onto Get PIN. Connect: onto the email field (the
+            // password was not kept, so Sign In would only fail).
+            focusIndex = method === 2 ? idxSubmit : idxUser
+        } else {
+            focusIndex = 0
+        }
     }
 
     // Navigation keys — don't intercept modifier keys so Shift/CapsLock work.
@@ -130,7 +147,7 @@ FocusScope {
             // Enter on the method row confirms the choice and moves into the
             // form rather than submitting an empty one.
             if (focusIndex === idxMethod) focusIndex = idxMethod + 1
-            else if (method === 2) authRoot.navigateTo("ConnectPin.qml", {}, {})
+            else if (method === 2) authRoot.navigateTo("ConnectPin.qml", {}, authRoot.backState())
             else if (method === 1) authRoot.submitConnect()
             else authRoot.submit()
             event.accepted = true
