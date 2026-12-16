@@ -20,7 +20,8 @@
 // Playlists come from <dataRoot>/youtube_playlists.txt (one playlist URL or ID
 // per line, optional "My Name | <url>" display-name prefix). RSS feeds for
 // playlists stop at 15 entries, so playlist contents are fetched by spawning
-// yt-dlp --flat-playlist instead (async QProcess, same session cache TTL).
+// yt-dlp --flat-playlist instead (stale playlists split across two async
+// QProcess runs, same session cache TTL).
 //
 // Two user files besides subscriptions/playlists:
 //   youtube_history.json     — watch history + resume positions, keyed by videoId
@@ -115,7 +116,8 @@ private:
 
     QList<PlaylistFileRef> readPlaylistEntries(QString *error = nullptr) const;
     void         ensurePlaylistsFresh(bool forceRefresh);
-    void         spawnNextPlaylistFetch();
+    void         fetchPlaylists(const QStringList &ids);
+    void         fetchPlaylistBatch(const QStringList &ids);
     void         finishPlaylistAggregate();
     QVariantList buildPlaylistList() const;
 
@@ -137,9 +139,7 @@ private:
     // subprocesses instead of RSS requests.
     QHash<QString, PlaylistEntry> m_playlists;
     QStringList m_playlistOrder;              // playlist IDs in file order (deduped)
-    QStringList m_playlistFetchQueue;         // stale IDs waiting for a process slot
-    int m_pendingPlaylists       = 0;
-    int m_activePlaylistFetches  = 0;
+    int m_playlistFetchesRunning = 0;         // yt-dlp batch runs still going
 
     bool    m_emitPlaylistsWhenDone = false;
     QString m_emitPlaylistVideosWhenDone;     // playlistId, or empty
@@ -148,6 +148,6 @@ private:
     static constexpr int    kMaxFeedItems    = 100;
     static constexpr int    kMaxHistoryItems = 100;
     static constexpr int    kMaxPlaylistItems = 500;             // caps infinite Mix/Radio lists
-    static constexpr int    kMaxConcurrentPlaylistFetches = 2;   // yt-dlp is heavy on the Pi
-    static constexpr int    kPlaylistFetchTimeoutMs = 60000;
+    static constexpr int    kPlaylistFetchProcesses = 2;         // parallel batch runs; yt-dlp is heavy on the Pi
+    static constexpr int    kPlaylistFetchTimeoutMs = 60000;     // per playlist in a batch
 };
