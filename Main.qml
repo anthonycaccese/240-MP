@@ -80,8 +80,30 @@ Window {
             "accent": "#BF6666"
         }
     })
-    property var allThemes: themes  // may gain a "Custom" entry on startup
-    property string currentTheme: "Video 1"
+    // Both are resolved from config at property-initialisation time, not in
+    // Component.onCompleted: the Window is shown (and its first frame drawn)
+    // before onCompleted runs, so deferring this flashes the "Video 1" palette.
+    property var allThemes: buildThemes()  // built-ins + any custom schemes
+    property string currentTheme: savedThemeName()
+
+    function buildThemes() {
+        var t = Object.assign({}, themes)
+        var cThemes = appCore.getCustomColorSchemes()
+        for (var name in cThemes) {
+            if (Object.keys(cThemes[name]).length === 5) t[name] = cThemes[name]
+        }
+        var custom = appCore.getCustomColorScheme()
+        if (Object.keys(custom).length === 5) t["Custom"] = custom
+        return t
+    }
+
+    // Deliberately not validated against allThemes: binding init order isn't
+    // guaranteed. An unknown name falls back to "Video 1" via the color
+    // bindings below and is corrected in Component.onCompleted.
+    function savedThemeName() {
+        var cfg = appCore.get_settings()
+        return (cfg.app && cfg.app.color_scheme) || "Video 1"
+    }
     property string primaryColor:   (allThemes[currentTheme] || allThemes["Video 1"]).primary
     property string secondaryColor: (allThemes[currentTheme] || allThemes["Video 1"]).secondary
     property string tertiaryColor:  (allThemes[currentTheme] || allThemes["Video 1"]).tertiary
@@ -112,30 +134,18 @@ Window {
     Component.onCompleted: {
         var cfg = appCore.get_settings()
 
-        var cThemes = appCore.getCustomColorSchemes()
-        if (Object.keys(cThemes).length > 0) {
-            var t = Object.assign({}, themes, root.allThemes)
-            for (var cTheme in cThemes) {
-                if (Object.keys(cThemes[cTheme]).length === 5) {
-                    t[cTheme] = cThemes[cTheme]
-                }
-            }
-            root.allThemes = t
-        }
+        // allThemes / currentTheme were resolved by init-time bindings (see
+        // above). Freeze them into plain values now: left live, they depend on
+        // the appCore context property, which the engine nulls at shutdown —
+        // re-evaluating them then throws a TypeError (and would swap themes).
+        root.allThemes = root.allThemes
+        root.currentTheme = root.currentTheme
 
-        var custom = appCore.getCustomColorScheme()
-        if (Object.keys(custom).length === 5) {
-            var t = Object.assign({}, themes, root.allThemes)
-            t["Custom"] = custom
-            root.allThemes = t
-        }
-
-        var savedTheme = (cfg.app && cfg.app.color_scheme) || "Video 1"
-        if (savedTheme === "Custom" && !root.allThemes["Custom"]) {
+        // Here we only repair a saved "Custom" scheme whose file has gone away.
+        if (root.currentTheme === "Custom" && !root.allThemes["Custom"]) {
             appCore.save_setting("", "color_scheme", "Video 1")
-            savedTheme = "Video 1"
+            root.currentTheme = "Video 1"
         }
-        root.currentTheme = savedTheme
 
         // Screensaver: the tracker starts disabled; this is the single place the
         // saved setting is applied (live changes land in onAppSettingChanged above,
