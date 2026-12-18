@@ -161,6 +161,10 @@ FocusScope {
                 // prompt on the first one either — every later item starts at 0 too.
                 viewOffset:         0,
                 title:              d.title,
+                type:               d.type || "",
+                grandparentTitle:   d.grandparentTitle || "",
+                parentIndex:        d.parentIndex || 0,
+                index:              d.index || 0,
                 audioStreams:       d.audioStreams,
                 subtitleStreams:    d.subtitleStreams,
                 isTranscoding:      d.forceTranscode || false,

@@ -52,7 +52,11 @@ FocusScope {
         // extraArgs opts into yt-dlp so YouTube-page URLs in the mapping
         // resolve; safe for local files and direct media URLs, which the
         // native demuxer handles before the ytdl hook ever runs.
-        mpvController.loadAndPlay(videoPath, startMs / 1000.0, -1, subFlag, [], subtitleLangs, false, plPos, 0.0, "", false, "", false, [], 0.0, false, ytdlArgs)
+        // The card's title labels a single-video card in the OSC. A playlist card
+        // (.m3u, YouTube list) expands into entries that don't match this path,
+        // so those fall through to each entry's own mpv title.
+        mpvController.loadAndPlay(videoPath, startMs / 1000.0, -1, subFlag, [], subtitleLangs, false, plPos, 0.0, "", false, "", false, [], 0.0, false, ytdlArgs,
+                                  "", [], [videoTitle])
     }
 
     // Starting mpv runs synchronously and, on the Pi, immediately switches VT

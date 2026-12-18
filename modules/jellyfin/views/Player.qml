@@ -19,6 +19,9 @@ FocusScope {
     property int    viewOffset:     navParams.viewOffset     || 0
     property int    parentIndex:    navParams.parentIndex    || 0
     property int    index:          navParams.index          || 0
+    // Episode context for the OSC's now-playing title (see osdTitle()).
+    property string itemType:       navParams.type             || ""
+    property string showTitle:      navParams.grandparentTitle || ""
     property var    audioStreams:       navParams.audioStreams     || []
     property var    subtitleStreams:    navParams.subtitleStreams  || []
     property string selectedAudioId:    navParams.selectedAudioId    || ""
@@ -264,6 +267,8 @@ FocusScope {
         seriesId       = detail.seriesId       || ""
         parentIndex    = detail.parentIndex    || 0
         index          = detail.index          || 0
+        itemType       = detail.type             || ""
+        showTitle      = detail.grandparentTitle || ""
 
         // Fresh-start state for the new episode
         viewOffset           = 0
@@ -426,7 +431,7 @@ FocusScope {
 
             mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0,
                                        -1, -2, [], [], false, -1, 0.0, "",
-                                       false, "", false, [], 0.0, false, extra, jfToken)
+                                       false, "", false, [], 0.0, false, extra, jfToken, [], [osdTitle()])
         } else {
             // Direct play: file served whole. audioIdx is 0-based → mpv's 1-based
             // --aid; subtitles come from buildSubArgs (sidecars + --sid).
@@ -434,8 +439,16 @@ FocusScope {
             var sub = buildSubArgs()
             mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0,
                                        audioTrack, sub.track, sub.urls, [], false, -1, 0.0, "",
-                                       false, "", false, sub.titles, 0.0, false, [], jfToken)
+                                       false, "", false, sub.titles, 0.0, false, [], jfToken, [], [osdTitle()])
         }
+    }
+
+    // Now-playing title for mpv's OSC: "SHOW\nS1E2 - EPISODE" for an episode
+    // (two lines), the item's own title otherwise.
+    function osdTitle() {
+        if (itemType === "episode" && showTitle !== "")
+            return showTitle + "\n" + "S" + parentIndex + "E" + index + " - " + itemTitle
+        return itemTitle
     }
 
     function formatTime(ms) {

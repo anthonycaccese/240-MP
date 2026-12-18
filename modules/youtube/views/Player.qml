@@ -58,12 +58,17 @@ FocusScope {
         // with --shuffle: mpv expands that through yt-dlp up front, which took
         // over 3 minutes on the Pi. Per-video URLs are resolved lazily instead.
         var rest = []
+        // OSC titles, aligned with [videoUrl] + rest. The list already knows every
+        // title, so the overlay shows it even before yt-dlp resolves the entry.
+        var titles = [item.title || ""]
         finalsStale = false
         if (queueMode) {
             queueBase = queuePos
-            rest = queue.slice(queuePos + 1).map(function(v) { return v.url })
+            var upcoming = queue.slice(queuePos + 1)
+            rest = upcoming.map(function(v) { return v.url })
+            titles = titles.concat(upcoming.map(function(v) { return v.title || "" }))
         }
-        mpvController.loadAndPlay(videoUrl, startMs / 1000.0, 0, -2, [], [], false, -1, 0.0, "", false, "", false, [], 0.0, false, ytdlArgs, "", rest)
+        mpvController.loadAndPlay(videoUrl, startMs / 1000.0, 0, -2, [], [], false, -1, 0.0, "", false, "", false, [], 0.0, false, ytdlArgs, "", rest, titles)
     }
 
     function shuffled(list) {
