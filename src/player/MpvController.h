@@ -147,4 +147,14 @@ private:
     bool          m_hasMpvOscScript     = false;
     bool          m_hasAmbientOscScript = false;
     bool          m_hasMediaKeysScript  = false;
+
+    // Session volume memory. A volume the user sets during playback carries into
+    // every later play until the app exits (deliberately not written to config:
+    // it's an in-the-moment tweak, and mpv.conf stays the baseline after a
+    // restart). Mute is never carried over. Not used when the launch has audio
+    // disabled (muteAudio). See onIpcReadyRead for how a change is detected.
+    double        m_rememberedVolume = -1.0;  // < 0: nothing remembered yet
+    double        m_launchVolume     = -1.0;  // first volume mpv reported this launch
+    double        m_volumeMax        = 1000.0; // mpv's volume-max this launch (1000 = option ceiling until known)
+    bool          m_trackVolume      = false; // this launch has audio
 };

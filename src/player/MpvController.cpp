@@ -16,6 +16,7 @@
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QDebug>
+#include <cmath>
 
 MpvController::MpvController(const QString &appRoot, const QString &dataRoot,
                              AppCore *appCore, DisplayHandoff *handoff,
@@ -58,6 +59,11 @@ MpvController::MpvController(const QString &appRoot, const QString &dataRoot,
         sendCommand({"observe_property", 2, "duration"});
         sendCommand({"observe_property", 3, "playlist-pos"});
         sendCommand({"observe_property", 4, "pause"});
+        if (m_trackVolume) {
+            // volume-max first, so it is known before the first volume event.
+            sendCommand({"observe_property", 5, "volume-max"});
+            sendCommand({"observe_property", 6, "volume"});
+        }
     });
     connect(m_ipc, &QLocalSocket::readyRead, this, &MpvController::onIpcReadyRead);
 
@@ -125,6 +131,9 @@ void MpvController::loadAndPlay(const QString &url, float startSeconds,
     m_paused      = false;
     m_lastEndFileReason.clear();
     m_pendingStartClear = false;
+    m_launchVolume = -1.0;
+    m_volumeMax    = 1000.0;
+    m_trackVolume  = !muteAudio;
 
     // Bundled sibling first, then PATH — see util/MpvLocator.h. Shared with the
     // audio-only spawners so a bundled-mpv or user-drop-in change lands in one
@@ -299,6 +308,11 @@ void MpvController::loadAndPlay(const QString &url, float startSeconds,
     // See ytdlEnabled above: default the hook off unless the caller opted in.
     if (!ytdlEnabled)
         args << QStringLiteral("--ytdl=no");
+    // Session volume memory: only once the user has changed the volume during an
+    // earlier play this app session, so until then mpv.conf's volume (or mpv's
+    // default) applies. Before extraArgs so a caller's own --volume still wins.
+    if (m_trackVolume && m_rememberedVolume >= 0.0)
+        args << QString("--volume=%1").arg(m_rememberedVolume, 0, 'f', 2);
     args << extraArgs;
     if (!plexToken.isEmpty()) {
         args << QString("--http-header-fields=X-Plex-Token:%1").arg(plexToken);
@@ -560,6 +574,19 @@ void MpvController::onIpcReadyRead() {
         } else if (name == "playlist-pos") {
             m_playlistPos = int(val);
             emit playlistPosChanged(m_playlistPos);
+        } else if (name == "volume-max") {
+            m_volumeMax = val;
+        } else if (name == "volume") {
+            // observe_property reports the current value straight away: that first
+            // event is the launch volume (mpv.conf / default, or what we passed),
+            // not a user change. Remember the volume only once it moves away from
+            // that, then follow every later change — so a user who sets it back to
+            // where it started is still honoured next time.
+            if (m_launchVolume < 0.0) {
+                m_launchVolume = val;
+            } else if (m_rememberedVolume >= 0.0 || std::abs(val - m_launchVolume) > 0.001) {
+                m_rememberedVolume = qBound(0.0, val, m_volumeMax);
+            }
         }
     }
 }
