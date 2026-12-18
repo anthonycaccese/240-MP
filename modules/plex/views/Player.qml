@@ -19,6 +19,11 @@ FocusScope {
     property string sessionId:    navParams.sessionId    || ""
     property int    viewOffset:   navParams.viewOffset   || 0
     property string itemTitle:    navParams.title        || ""
+    // Episode context for the OSC's now-playing title (see osdTitle()).
+    property string itemType:     navParams.type             || ""
+    property string showTitle:    navParams.grandparentTitle || ""
+    property int    seasonNum:    navParams.parentIndex      || 0
+    property int    episodeNum:   navParams.index            || 0
     property var    audioStreams:     navParams.audioStreams     || []
     property var    subtitleStreams:  navParams.subtitleStreams  || []
     property int    audioIdx:    0
@@ -229,16 +234,26 @@ FocusScope {
         startTimer.restart()
     }
 
+    // Now-playing title for mpv's OSC: "SHOW\nS1E2 - EPISODE" for an episode
+    // (two lines), the item's own title otherwise.
+    function osdTitle() {
+        if (itemType === "episode" && showTitle !== "")
+            return showTitle + "\n" + "S" + seasonNum + "E" + episodeNum + " - " + itemTitle
+        return itemTitle
+    }
+
     function doStartPlayback(offsetMs) {
         if (isTranscoding) {
             // Transcode covers the full timeline (requested at offset 0), so seek mpv
             // to the resume point. This keeps everything before offsetMs seekable, so
             // the user can rewind past the resume point.
-            mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0, 0, -1, [], [], false, -1, 0.0, plexToken)
+            mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0, 0, -1, [], [], false, -1, 0.0, plexToken,
+                                      false, "", false, [], 0.0, false, [], "", [], [osdTitle()])
         } else {
             var sub = buildSubArgs()
             mpvController.loadAndPlay(streamUrl, offsetMs / 1000.0,
-                                       audioIdx + 1, sub.track, sub.urls, [], false, -1, 0.0, plexToken)
+                                       audioIdx + 1, sub.track, sub.urls, [], false, -1, 0.0, plexToken,
+                                       false, "", false, [], 0.0, false, [], "", [], [osdTitle()])
         }
     }
 
@@ -326,7 +341,8 @@ FocusScope {
                 // Fallback transcode was requested at offset 0 (full timeline), so seek
                 // mpv to the resume point — keeps everything before it seekable.
                 var sub = buildSubArgs()
-                mpvController.loadAndPlay(url, viewOffset / 1000.0, audioIdx + 1, sub.track, sub.urls, [], false, -1, 0.0, plexToken)
+                mpvController.loadAndPlay(url, viewOffset / 1000.0, audioIdx + 1, sub.track, sub.urls, [], false, -1, 0.0, plexToken,
+                                          false, "", false, [], 0.0, false, [], "", [], [osdTitle()])
                 return
             }
         }
@@ -365,6 +381,10 @@ FocusScope {
         partKey     = detail.partKey      || ""
         partId      = detail.partId       || ""
         itemTitle   = detail.title        || ""
+        itemType    = detail.type             || ""
+        showTitle   = detail.grandparentTitle || ""
+        seasonNum   = detail.parentIndex      || 0
+        episodeNum  = detail.index            || 0
         audioStreams    = detail.audioStreams    || []
         subtitleStreams = detail.subtitleStreams || []
         isTranscoding   = detail.forceTranscode  || false

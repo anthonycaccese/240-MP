@@ -4,18 +4,22 @@ local mp_utils = require 'mp.utils'
 -- Optional map of external sub-file URL -> friendly track name, written by the app
 -- so the OSC can show a real subtitle name instead of mpv's URL-derived title
 -- (Jellyfin sidecars are served as "Stream.srt?api_key=..."). Absent for most plays.
-local subinfo = {}
-do
-    local path = mp.get_opt("subinfo-file")
-    if path then
-        local f = io.open(path, "r")
-        if f then
-            local parsed = mp_utils.parse_json(f:read("*a") or "")
-            f:close()
-            if type(parsed) == "table" then subinfo = parsed end
-        end
-    end
+local function load_json_opt(opt)
+    local path = mp.get_opt(opt)
+    if not path then return {} end
+    local f = io.open(path, "r")
+    if not f then return {} end
+    local parsed = mp_utils.parse_json(f:read("*a") or "")
+    f:close()
+    return (type(parsed) == "table") and parsed or {}
 end
+
+local subinfo = load_json_opt("subinfo-file")
+
+-- Optional map of playlist entry (exactly as the app passed it to mpv) -> now-playing
+-- title, written by the app when a module knows a better title than mpv does (server
+-- stream URLs otherwise read as "start.m3u8" / "Stream.mkv"). "\n" splits two lines.
+local titleinfo = load_json_opt("title-file")
 
 local menu_visible = false
 local focus_row = 0  -- 0: Seek Bar, 1: Buttons
@@ -83,6 +87,63 @@ local function get_sub_str()
     if lang  ~= "" then parts[#parts+1] = lang  end
     if codec ~= "" then parts[#parts+1] = codec end
     return table.concat(parts, " ")
+end
+
+-- Escape free text for an ASS event: a "{" would otherwise open an override
+-- block and a "\" start a tag (titles and track names are arbitrary text).
+local function ass_escape(s)
+    s = s:gsub("\\", "\\\226\129\160")  -- backslash + word joiner: shown literally
+    s = s:gsub("{", "\\{")
+    s = s:gsub("}", "\\}")
+    s = s:gsub("\n", " ")
+    return s
+end
+
+local MAX_TITLE_LINES = 2
+
+-- Now-playing title as up to two display lines (uppercased like the track rows).
+-- App-provided title for the current playlist entry wins; otherwise mpv's
+-- media-title (tag title, yt-dlp title, #EXTINF), with a bare filename's
+-- extension stripped.
+local function get_title_lines()
+    local lines = {}
+    local pos = mp.get_property_number("playlist-pos", -1) or -1
+    local entry = (pos >= 0) and (mp.get_property("playlist/" .. pos .. "/filename", "") or "") or ""
+    local given = (entry ~= "") and titleinfo[entry] or nil
+    if type(given) == "string" and given ~= "" then
+        for line in given:gmatch("[^\n]+") do
+            line = line:match("^%s*(.-)%s*$")
+            if line ~= "" then lines[#lines + 1] = line:upper() end
+            if #lines >= MAX_TITLE_LINES then break end
+        end
+        if #lines > 0 then return lines end
+    end
+
+    local title = mp.get_property("media-title", "") or ""
+    local fname = mp.get_property("filename", "") or ""
+    if title == "" then title = fname end
+    if title ~= "" and title == fname then
+        title = title:gsub("%.[%w]+$", "")
+    end
+    if title ~= "" then lines[1] = title:upper() end
+    return lines
+end
+
+-- VCR OSD Mono is monospace: an advance of ~0.6 em per glyph. Cut to fit max_w
+-- with a trailing "..." so a long title never runs past the right margin.
+local CHAR_ADVANCE = 0.6
+local function fit_line(text, fs, max_w)
+    local max_chars = math.floor(max_w / (fs * CHAR_ADVANCE))
+    -- Count UTF-8 characters, not bytes, so accented titles aren't cut short.
+    local n = 0
+    for _ in text:gmatch("[^\128-\191]") do n = n + 1 end
+    if n <= max_chars or max_chars < 4 then return text end
+    local keep, out = max_chars - 3, {}
+    for ch in text:gmatch("[^\128-\191][\128-\191]*") do
+        if #out >= keep then break end
+        out[#out + 1] = ch
+    end
+    return (table.concat(out):gsub("%s+$", "")) .. "..."
 end
 
 -- Set by the app when the subtitle is burned into the stream and only the module
@@ -230,9 +291,19 @@ local function draw_menu()
     local info_lh  = math.floor(info_fs * 1.5)
     local info_y   = math.floor(wh * 0.125)
 
-    draw_text(ass, lm, info_y, 4, "AUDIO: " .. get_audio_str(), info_fs, C_WHITE, A_OPAQUE)
+    -- Now-playing title (one or two lines) sits above the track rows and pushes
+    -- them down; with no title the track rows keep their original position.
+    local line_y = info_y
+    for _, line in ipairs(get_title_lines()) do
+        draw_text(ass, lm, line_y, 4, ass_escape(fit_line(line, info_fs, bar_w)), info_fs, C_WHITE, A_OPAQUE)
+        line_y = line_y + info_lh
+    end
+
+    -- Track rows get the same right-margin cut as the title (fit before escaping:
+    -- the escapes add characters that aren't drawn).
+    draw_text(ass, lm, line_y, 4, ass_escape(fit_line("AUDIO: " .. get_audio_str(), info_fs, bar_w)), info_fs, C_WHITE, A_OPAQUE)
     if has_sub then
-        draw_text(ass, lm, info_y + info_lh, 4, "SUBTITLE: " .. get_sub_str(),  info_fs, C_WHITE, A_OPAQUE)
+        draw_text(ass, lm, line_y + info_lh, 4, ass_escape(fit_line("SUBTITLE: " .. get_sub_str(), info_fs, bar_w)), info_fs, C_WHITE, A_OPAQUE)
     end
 
     -- ── Row 1: Time text ──────────────────────────────────────────

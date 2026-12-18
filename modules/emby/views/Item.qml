@@ -116,6 +116,8 @@ FocusScope {
                 seriesId: d.seriesId || "",
                 mediaSourceId: d.mediaSourceId || d.itemId,
                 title: d.title,
+                type: d.type || "",
+                grandparentTitle: d.grandparentTitle || "",
                 viewOffset: d.viewOffset || 0,
                 audioStreams: d.audioStreams || [],
                 subtitleStreams: d.subtitleStreams || [],

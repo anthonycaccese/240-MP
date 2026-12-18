@@ -30,6 +30,7 @@ MpvController::MpvController(const QString &appRoot, const QString &dataRoot,
     , m_inputConfPath(QDir::tempPath() + "/240mp-input.conf")
     , m_logFilePath(QDir::tempPath() + "/240mp-mpv.log")
     , m_subInfoPath(QDir::tempPath() + "/240mp-mpv-subinfo.json")
+    , m_titleInfoPath(QDir::tempPath() + "/240mp-mpv-titleinfo.json")
 {
     m_videoProfile = detectVideoProfile();
     qInfo("[MpvController] video profile: %s",
@@ -112,7 +113,8 @@ void MpvController::loadAndPlay(const QString &url, float startSeconds,
                                  const QString &oscMode, bool shuffle,
                                  const QStringList &subTitles, float imageDurationSec,
                                  bool imageContent, const QStringList &extraArgs, const QString &jellyfinToken,
-                                 const QStringList &extraUrls) {
+                                 const QStringList &extraUrls,
+                                 const QStringList &titles) {
     if (m_process) {
         m_process->disconnect();
         if (m_process->state() != QProcess::NotRunning) {
@@ -278,6 +280,27 @@ void MpvController::loadAndPlay(const QString &url, float startSeconds,
             sf.close();
             // Path is comma- and space-free, so it is safe in the script-opts list.
             scriptOpts << QString("subinfo-file=%1").arg(m_subInfoPath);
+        }
+    }
+    // Same sidecar approach for the OSC's now-playing title: playlist entry
+    // (exactly as passed to mpv) -> display title. Titles are free text (commas,
+    // braces), so they can't ride in --script-opts directly. `titles` is aligned
+    // with [url] + extraUrls; an empty entry leaves that item to mpv's media-title.
+    QFile::remove(m_titleInfoPath);
+    if (!titles.isEmpty()) {
+        const QStringList entries = QStringList{url} + extraUrls;
+        QJsonObject info;
+        for (int i = 0; i < titles.size() && i < entries.size(); ++i) {
+            if (!titles[i].trimmed().isEmpty())
+                info.insert(entries[i], titles[i]);
+        }
+        QFile tf(m_titleInfoPath);
+        if (!info.isEmpty() && tf.open(QFile::WriteOnly | QFile::Truncate)) {
+            tf.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+            tf.write(QJsonDocument(info).toJson(QJsonDocument::Compact));
+            tf.close();
+            // Comma- and space-free path, as with subinfo-file above.
+            scriptOpts << QString("title-file=%1").arg(m_titleInfoPath);
         }
     }
     // Point mpv's ytdl_hook at the same user-updatable yt-dlp the app resolves,
