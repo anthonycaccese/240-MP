@@ -7,7 +7,16 @@ FocusScope {
 
     signal goBack()
 
-    property string filePath:    navParams.filePath || ""
+    // Queue mode (a folder's PLAY ALL / SHUFFLE rows): every playable path in
+    // the folder goes to one mpv launch — the first as the url, the rest as
+    // extraUrls. A queue always starts fresh: no resume prompt, no history.
+    // Resume couldn't be trusted anyway: mpv expands an .m3u in the queue only
+    // when it reaches it, which shifts every later playlist position.
+    property var    queuePaths:  navParams.queuePaths || []
+    property bool   queueMode:   queuePaths.length > 0
+    property bool   queueShuffle: !!navParams.shuffle
+
+    property string filePath:    queueMode ? queuePaths[0] : (navParams.filePath || "")
     property string itemTitle:   navParams.title    || ""
 
     property bool   overlayVisible:      false
@@ -107,7 +116,9 @@ FocusScope {
             var dur   = lastKnownDurationMs  || finalDurationMs
             var plPos = lastKnownPlaylistPos
 
-            if (isPlaylist(filePath)) {
+            if (queueMode) {
+                // Queues keep no resume point (see queuePaths).
+            } else if (isPlaylist(filePath)) {
                 // The per-item duration can't tell "finished the list" from
                 // "finished one video of it", but the exit reason can: mpv only
                 // ends with "eof" when the final item played to its end (a quit
@@ -143,8 +154,10 @@ FocusScope {
         var imgDur = parseFloat(appCore.get_setting(moduleRoot.moduleId, "image_duration"))
         imageDurationSec = isNaN(imgDur) ? 5 : imgDur
 
-        imageContent = isImage(filePath) ||
-                       (isPlaylist(filePath) && localFilesBackend.playlistContainsImages(filePath))
+        var paths = queueMode ? queuePaths : [filePath]
+        imageContent = paths.some(function(p) {
+            return isImage(p) || (isPlaylist(p) && localFilesBackend.playlistContainsImages(p))
+        })
 
         // Leaving this as an array since MPV - like most players - expects a *list* of languages
         // to progressively fall back to until a sub track is found. If we ever switch back to
@@ -157,6 +170,13 @@ FocusScope {
         subtitleLangs = []
         if (subLangString !== "-") {
             subtitleLangs.push(subLangString)
+        }
+
+        // The row the user picked already decided order, so the
+        // shuffle_playback setting and the resume prompt don't apply.
+        if (queueMode) {
+            play(0, -1, queueShuffle)
+            return
         }
 
         // Shuffle only applies to playlists; "Always" wins over resume: a shuffled
@@ -215,7 +235,8 @@ FocusScope {
     }
 
     function play(startMs, plPos, shuffle) {
-        mpvController.loadAndPlay(filePath, startMs > 0 ? startMs / 1000.0 : 0.0, 0, subFlag, [], subtitleLangs, loopOn, plPos, 0.0, "", false, "", shuffle, [], imageDurationSec, imageContent)
+        var rest = queueMode ? queuePaths.slice(1) : []
+        mpvController.loadAndPlay(filePath, startMs > 0 ? startMs / 1000.0 : 0.0, 0, subFlag, [], subtitleLangs, loopOn, plPos, 0.0, "", false, "", shuffle, [], imageDurationSec, imageContent, [], "", rest)
     }
 
     Rectangle {

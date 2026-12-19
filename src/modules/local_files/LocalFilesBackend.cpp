@@ -1,4 +1,5 @@
 #include "LocalFilesBackend.h"
+#include <algorithm>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -201,6 +202,11 @@ QVariantList LocalFilesBackend::getItems(const QString &path) {
         return result;
     }
 
+    // Folders first, then everything playable. A playlist folder ("Name.m3u/"
+    // holding Name.m3u) plays like a file, so it sorts among the files rather
+    // than the folders: Items.qml puts its PLAY ALL / SHUFFLE rows between the
+    // two groups, and every playable entry belongs below them.
+    QVariantList playables;
     for (const QString &name : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
         if (isPlaylist(name)) {
             QString innerPath = dir.absoluteFilePath(name) + "/" + name;
@@ -209,7 +215,7 @@ QVariantList LocalFilesBackend::getItems(const QString &path) {
                 item["name"]     = name;
                 item["path"]     = innerPath;
                 item["isFolder"] = false;
-                result.append(item);
+                playables.append(item);
                 continue;
             }
         }
@@ -226,7 +232,17 @@ QVariantList LocalFilesBackend::getItems(const QString &path) {
         item["name"]     = name;
         item["path"]     = dir.absoluteFilePath(name);
         item["isFolder"] = false;
-        result.append(item);
+        playables.append(item);
     }
+
+    // Both lists came out of QDir::Name (a case-sensitive name compare); a
+    // stable sort with the same compare interleaves the playlist folders into
+    // the files without reordering either.
+    std::stable_sort(playables.begin(), playables.end(),
+                     [](const QVariant &a, const QVariant &b) {
+                         return a.toMap().value("name").toString()
+                              < b.toMap().value("name").toString();
+                     });
+    result.append(playables);
     return result;
 }

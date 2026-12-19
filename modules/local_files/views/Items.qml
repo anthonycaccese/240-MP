@@ -13,7 +13,21 @@ FocusScope {
         return v === true || v === "ON"
     }
 
+    // Backend listing: folders first, then playable entries (files and
+    // playlist folders). PLAY ALL / SHUFFLE are virtual rows placed between
+    // the two groups when the folder holds 2+ playable entries; they queue
+    // this folder's playables only, never its subfolders. A user's .m3u is an
+    // ordinary playable here — mpv keeps it as one block even under shuffle.
+    property var items: []
+    property var folders:   items.filter(function(i) { return i.isFolder })
+    property var playables: items.filter(function(i) { return !i.isFolder })
+    property var actionRows: playables.length < 2 ? []
+        : [{ __action: "play_all", name: "» PLAY ALL" },
+           { __action: "shuffle",  name: "~ SHUFFLE"  }]
+    property var rows: folders.concat(actionRows, playables)
+
     function displayName(item) {
+        if (item.__action) return item.name
         if (item.isFolder) return item.name + "/"
         if (!hideExtensions) return item.name
         var dot = item.name.lastIndexOf(".")
@@ -87,7 +101,13 @@ FocusScope {
         Keys.onReturnPressed: {
             var item = model[currentIndex]
             if (!item) return
-            if (item.isFolder) {
+            if (item.__action) {
+                navigateTo("Player.qml",
+                    { queuePaths: itemsRoot.playables.map(function(p) { return p.path }),
+                      shuffle: item.__action === "shuffle",
+                      title: folderName },
+                    { currentIndex: fileList.currentIndex })
+            } else if (item.isFolder) {
                 navigateTo("Items.qml",
                     { folderPath: item.path, folderName: item.name },
                     { currentIndex: fileList.currentIndex })
@@ -161,7 +181,8 @@ FocusScope {
     }
 
     Component.onCompleted: {
-        var loaded = localFilesBackend.getItems(folderPath)
+        items = localFilesBackend.getItems(folderPath)
+        var loaded = rows
         fileList.model = loaded
         if (loaded.length > 0) {
             var restore = (navListState.currentIndex !== undefined) ? navListState.currentIndex : 0

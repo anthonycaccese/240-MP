@@ -60,7 +60,7 @@ Watch on YouTube: https://youtu.be/r-gylGDoELY
 - Playlist support using `m3u` and `m3u8` files
 - Folder browsing
 - Loop playback
-- Shuffle playback
+- Play All or Shuffle all items in a folder
 - Playback history
 - Switch audio/subtitle tracks during playback
 
